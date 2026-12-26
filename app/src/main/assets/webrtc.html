@@ -1,0 +1,58 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ThadiNaNaCam WebRTC</title></head>
+<body style="margin:0;background:#000;color:#9fe7ff;font-family:sans-serif">
+<video id="v" autoplay muted playsinline style="width:100%;display:block"></video>
+<div id="s" style="padding:6px;font-size:13px">connecting...</div>
+<script>
+var v = document.getElementById('v'), s = document.getElementById('s'), pc = null, timer = null, last = null;
+function retry(msg) {
+  s.textContent = msg + ' - retrying';
+  if (pc) { pc.close(); pc = null; }
+  clearTimeout(timer);
+  timer = setTimeout(start, 2000);
+}
+async function start() {
+  try {
+    last = null;
+    var p = pc = new RTCPeerConnection();
+    var t = p.addTransceiver('video', { direction: 'recvonly' });
+    p.ontrack = function (e) {
+      v.srcObject = e.streams[0] || new MediaStream([e.track]);
+      // ask the browser to buffer as little as possible
+      if ('jitterBufferTarget' in t.receiver) t.receiver.jitterBufferTarget = 0;
+      if ('playoutDelayHint' in t.receiver) t.receiver.playoutDelayHint = 0;
+    };
+    p.onconnectionstatechange = function () {
+      if (p === pc && (p.connectionState === 'failed' || p.connectionState === 'disconnected')) retry(p.connectionState);
+    };
+    await p.setLocalDescription(await p.createOffer());
+    await new Promise(function (done) {
+      if (p.iceGatheringState === 'complete') return done();
+      p.onicegatheringstatechange = function () { if (p.iceGatheringState === 'complete') done(); };
+      setTimeout(done, 1500);
+    });
+    var r = await fetch('/webrtc/offer', { method: 'POST', body: p.localDescription.sdp });
+    if (!r.ok) throw new Error(await r.text());
+    await p.setRemoteDescription({ type: 'answer', sdp: await r.text() });
+    timer = setTimeout(function () { if (p === pc && p.connectionState !== 'connected') retry('no connection'); }, 10000);
+  } catch (e) { retry(e.message); }
+}
+setInterval(async function () {
+  if (!pc || pc.connectionState !== 'connected') return;
+  var all = await pc.getStats(), video = null, pair = null;
+  all.forEach(function (x) {
+    if (x.type === 'inbound-rtp' && x.kind === 'video') video = x;
+    if (x.type === 'candidate-pair' && x.nominated && x.state === 'succeeded') pair = x;
+  });
+  if (!video) return;
+  var codec = video.codecId && all.get(video.codecId) ? all.get(video.codecId).mimeType.split('/')[1] : '';
+  var text = codec + '  ' + (video.frameWidth || 0) + 'x' + (video.frameHeight || 0) + '  ' + (video.framesPerSecond || 0) + ' fps';
+  if (last) text += '  ' + Math.round((video.bytesReceived - last.bytesReceived) * 8 / (video.timestamp - last.timestamp)) + ' kbps';
+  if (pair && pair.currentRoundTripTime !== undefined) text += '  RTT ' + Math.round(pair.currentRoundTripTime * 1000) + ' ms';
+  s.textContent = text;
+  last = video;
+}, 1000);
+start();
+</script>
+</body></html>
