@@ -41,7 +41,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private TextView tvStatus, tvAddr, tvQ, tvAuto, tvVpn;
     private Button btn;
-    private Spinner spFps, spRot;
+    private Spinner spFps, spRot, spRes;
     private SeekBar sbQ;
     private final Handler h = new Handler(Looper.getMainLooper());
 
@@ -104,6 +104,13 @@ public class MainActivity extends Activity {
         sub.setTextColor(Color.parseColor("#7aa9c9"));
         sub.setTextSize(13);
         root.addView(sub);
+
+        root.addView(label("Resolution (STOP and START to apply)"));
+        spRes = new Spinner(this);
+        spRes.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"480p", "540p", "720p", "1080p"}));       // same order as StreamService.SQ_H
+        spRes.setSelection(Math.max(0, Math.min(3, prefs.getInt("d_sq", 2))));
+        root.addView(spRes);
 
         root.addView(label("Frames per second"));
         spFps = new Spinner(this);
@@ -205,7 +212,7 @@ public class MainActivity extends Activity {
     }
 
     private void updateQ() {
-        tvQ.setText("JPEG quality: " + (sbQ.getProgress() + 30) + "  (higher = sharper, more data)");
+        tvQ.setText("Snapshot JPEG quality: " + (sbQ.getProgress() + 30) + "  (photo only)");
     }
 
     private void onToggle() {
@@ -245,6 +252,7 @@ public class MainActivity extends Activity {
     private void startStream() {
         userStopped = false;
         prefs.edit()
+                .putInt("d_sq", spRes.getSelectedItemPosition())
                 .putInt("fps", spFps.getSelectedItemPosition())
                 .putInt("rot", spRot.getSelectedItemPosition())
                 .putInt("q", sbQ.getProgress() + 30)

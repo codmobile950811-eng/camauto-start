@@ -405,7 +405,7 @@ public class StreamService extends LifecycleService {
             stalls = 0;
             long now = System.currentTimeMillis();
             autoTick(now);
-            if (now - lastTs < 1000L / fps) return;
+            if (now - lastTs < 1000L / fps - 12) return;   // tolerance for camera timing jitter
             boolean tracking = engine.tracker.state != Tracker.OFF || engine.busyTrack();
             boolean aiNow = engine.detOn || tracking;
             boolean rtcOn = rtc.viewers() > 0;

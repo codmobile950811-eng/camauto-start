@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit;
  */
 final class WebRtcStreamer {
     private static final int MAX_PEERS = 2;
-    private static final int MAX_BITRATE = 2500000;
+    private static final int MAX_BITRATE = 4000000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<PeerConnection> peers = new ArrayList<>();
@@ -127,11 +127,11 @@ final class WebRtcStreamer {
         }
     }
 
-    /** Cap the bitrate and prefer dropping resolution over frame rate on a weak link. */
+    /** Cap the bitrate; on a weak link keep the chosen resolution and drop frame rate instead. */
     private static void tune(RtpSender sender) {
         RtpParameters p = sender.getParameters();
         for (RtpParameters.Encoding e : p.encodings) e.maxBitrateBps = MAX_BITRATE;
-        p.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE;
+        p.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION;
         sender.setParameters(p);
     }
 
