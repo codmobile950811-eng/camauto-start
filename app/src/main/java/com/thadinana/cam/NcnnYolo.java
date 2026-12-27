@@ -44,9 +44,9 @@ final class NcnnYolo {
         if (!libOk) { error = libErr; return; }
         if (!present(ctx)) { error = PARAM + " / " + BIN + " not in app"; return; }
         try {
-            h = nCreate(ctx.getAssets(), PARAM, BIN, S, true);
+            h = NcnnThread.call(() -> nCreate(ctx.getAssets(), PARAM, BIN, S, true));
             if (h == 0) { error = "NCNN could not load the model"; return; }
-            info = nInfo(h);
+            info = NcnnThread.call(() -> nInfo(h));
             ready = true;
         } catch (Throwable t) {
             error = "NCNN unavailable: " + t.getMessage();
@@ -59,7 +59,7 @@ final class NcnnYolo {
             int w = bmp.getWidth(), hh = bmp.getHeight();
             int[] px = new int[w * hh];
             bmp.getPixels(px, 0, w, 0, 0, w, hh);
-            float[] o = nDetect(h, px, w, hh);
+            float[] o = NcnnThread.call(() -> nDetect(h, px, w, hh));
             if (o == null || o.length < 3) return new ArrayList<>();
             int d1 = (int) o[0], d2 = (int) o[1];
             float[] data = java.util.Arrays.copyOfRange(o, 2, 2 + d1 * d2);
@@ -73,9 +73,13 @@ final class NcnnYolo {
         }
     }
 
+    private static void destroy(long handle) {
+        NcnnThread.call(() -> { nDestroy(handle); return null; });
+    }
+
     void close() {
         ready = false;
-        try { if (h != 0) nDestroy(h); } catch (Throwable ignored) { }
+        try { if (h != 0) destroy(h); } catch (Throwable ignored) { }
         h = 0;
     }
 }

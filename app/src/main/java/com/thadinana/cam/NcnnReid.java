@@ -41,24 +41,37 @@ final class NcnnReid {
         if (!libOk) { error = "Re-ID: " + libErr; return; }
         if (!present(ctx)) { error = "Re-ID: " + PARAM + " / " + BIN + " not in app"; return; }
         try {
-            h = nCreate(ctx.getAssets(), PARAM, BIN, true);
+            h = create(ctx, true);
             if (h != 0 && !selfTest()) {                       // GPU gave nothing / NaN: use the CPU instead
-                nDestroy(h); h = 0;
-                h = nCreate(ctx.getAssets(), PARAM, BIN, false);
-                if (h != 0 && !selfTest()) { nDestroy(h); h = 0; }
+                destroy(h); h = 0;
+                h = create(ctx, false);
+                if (h != 0 && !selfTest()) { destroy(h); h = 0; }
             }
             if (h == 0) { error = "Re-ID: model could not be loaded"; return; }
-            info = nInfo(h);
+            info = NcnnThread.call(() -> nInfo(h));
             ready = true;
         } catch (Throwable t) {
             error = "Re-ID unavailable: " + t.getMessage();
         }
     }
 
+    private static long create(Context ctx, boolean vulkan) {
+        return NcnnThread.call(() -> nCreate(ctx.getAssets(), PARAM, BIN, vulkan));
+    }
+
+    private float[] run(int[] px, int w, int hh) {
+        final long handle = h;
+        return NcnnThread.call(() -> nEmbed(handle, px, w, hh));
+    }
+
+    private static void destroy(long handle) {
+        NcnnThread.call(() -> { nDestroy(handle); return null; });
+    }
+
     private boolean selfTest() {
         int[] px = new int[W * H];
         for (int i = 0; i < px.length; i++) { int v = 60 + (i * 7) % 120; px[i] = 0xFF000000 | (v << 16) | ((v * 3 & 255) << 8) | (255 - v); }
-        float[] e = nEmbed(h, px, W, H);
+        float[] e = run(px, W, H);
         if (e == null || e.length < 16) return false;
         for (float v : e) if (Float.isNaN(v) || Float.isInfinite(v)) return false;
         return true;
@@ -68,7 +81,7 @@ final class NcnnReid {
     float[] embed(int[] px, int w, int hh) {
         if (!ready || h == 0) return null;
         try {
-            float[] e = nEmbed(h, px, w, hh);
+            float[] e = run(px, w, hh);
             if (e == null || e.length == 0) return null;
             double s = 0;
             for (float v : e) s += (double) v * v;
@@ -92,7 +105,7 @@ final class NcnnReid {
 
     void close() {
         ready = false;
-        try { if (h != 0) nDestroy(h); } catch (Throwable ignored) { }
+        try { if (h != 0) destroy(h); } catch (Throwable ignored) { }
         h = 0;
     }
 }
