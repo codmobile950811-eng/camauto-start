@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit;
  */
 final class WebRtcStreamer {
     private static final int MAX_PEERS = 2;
-    private static final int MAX_BITRATE = 4000000;
+    private static final int MAX_BITRATE = 10000000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<PeerConnection> peers = new ArrayList<>();
