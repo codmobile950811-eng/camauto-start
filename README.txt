@@ -7,7 +7,9 @@ Use:
  2. Stream address:  http://<phone-ip>:8080/        (WebRTC viewer)
                      http://<phone-ip>:8080/snapshot.jpg
                      MJPEG /stream has been removed.
- 3. Over 4G: install Tailscale on both phones (same account), use the 100.x.x.x address.
+ - Same Wi-Fi only: connect this phone to the dashboard phone hotspot; the dashboard finds it (UDP 8099).
+ - Camera rotate, FPS and photo quality are set from the dashboard.
+ - The app switches Wi-Fi on by itself (Android 9 and older).
  4. Phone settings: Battery -> ThadiNaNaCam -> Unrestricted.
 
 AI (same engine as ThadiNaNaGSC)

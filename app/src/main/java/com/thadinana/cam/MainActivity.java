@@ -17,13 +17,9 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
-import android.widget.Spinner;
 import android.widget.TextView;
 
 import java.net.Inet4Address;
@@ -34,15 +30,11 @@ import java.util.Collections;
 public class MainActivity extends Activity {
 
     private static final int REQ_PERM = 11;
-    private static final int[] FPS = {5, 10, 15, 24, 30};
-    private static final int[] ROT = {0, 90, 180, 270};
 
     private static boolean userStopped = false;      // reset when the process restarts
     private SharedPreferences prefs;
-    private TextView tvStatus, tvAddr, tvQ, tvAuto, tvVpn;
+    private TextView tvStatus, tvAddr, tvAuto;
     private Button btn;
-    private Spinner spFps, spRot, spRes;
-    private SeekBar sbQ;
     private final Handler h = new Handler(Looper.getMainLooper());
 
     private final Runnable ticker = new Runnable() {
@@ -105,41 +97,7 @@ public class MainActivity extends Activity {
         sub.setTextSize(13);
         root.addView(sub);
 
-        root.addView(label("Resolution (STOP and START to apply)"));
-        spRes = new Spinner(this);
-        spRes.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"480p", "540p", "720p", "1080p"}));       // same order as StreamService.SQ_H
-        spRes.setSelection(Math.max(0, Math.min(3, prefs.getInt("d_sq", 2))));
-        root.addView(spRes);
-
-        root.addView(label("Frames per second"));
-        spFps = new Spinner(this);
-        String[] fl = new String[FPS.length];
-        for (int i = 0; i < FPS.length; i++) fl[i] = FPS[i] + " fps";
-        spFps.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, fl));
-        spFps.setSelection(prefs.getInt("fps", 2));
-        root.addView(spFps);
-
-        root.addView(label("Rotate picture (match how the phone is mounted)"));
-        spRot = new Spinner(this);
-        String[] rl = new String[ROT.length];
-        for (int i = 0; i < ROT.length; i++) rl[i] = ROT[i] + " degrees";
-        spRot.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, rl));
-        spRot.setSelection(prefs.getInt("rot", 0));
-        root.addView(spRot);
-
-        tvQ = label("");
-        root.addView(tvQ);
-        sbQ = new SeekBar(this);
-        sbQ.setMax(60);                                // 30..90
-        sbQ.setProgress(prefs.getInt("q", 60) - 30);
-        sbQ.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean u) { updateQ(); }
-            @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) {}
-        });
-        root.addView(sbQ);
-        updateQ();
+        root.addView(label("Camera settings are changed from the dashboard."));
 
         btn = new Button(this);
         btn.setTextSize(18);
@@ -178,16 +136,8 @@ public class MainActivity extends Activity {
                     Uri.parse("package:" + getPackageName())));
         });
         root.addView(batteryBtn);
-        Button vpnBtn = new Button(this);
-        vpnBtn.setText("3. Test: connect Tailscale");
-        vpnBtn.setOnClickListener(v -> Tailscale.connect(this));
-        root.addView(vpnBtn);
-        tvVpn = label("");
-        root.addView(tvVpn);
-
         TextView help = new TextView(this);
-        help.setText("\nOpen one of the addresses above in a browser (or in the dashboard Video page).\n"
-                + "For 4G use: install Tailscale on this phone and on the dashboard phone, then use the 100.x.x.x address.\n"
+        help.setText("\nConnect this phone to the dashboard phone's hotspot. The dashboard finds it by itself.\n"
                 + "Tip: set Battery -> 'Unrestricted' for this app so Android never stops it.");
         help.setTextColor(Color.parseColor("#7aa9c9"));
         help.setTextSize(12);
@@ -209,10 +159,6 @@ public class MainActivity extends Activity {
         return "Auto-start / auto-restart:\n"
                 + "  Display over other apps: " + (overlay ? "OK" : "NOT ALLOWED (will not auto-open)") + "\n"
                 + "  Battery unrestricted: " + (pm.isIgnoringBatteryOptimizations(getPackageName()) ? "OK" : "NO");
-    }
-
-    private void updateQ() {
-        tvQ.setText("Snapshot JPEG quality: " + (sbQ.getProgress() + 30) + "  (photo only)");
     }
 
     private void onToggle() {
@@ -251,16 +197,7 @@ public class MainActivity extends Activity {
 
     private void startStream() {
         userStopped = false;
-        prefs.edit()
-                .putInt("d_sq", spRes.getSelectedItemPosition())
-                .putInt("fps", spFps.getSelectedItemPosition())
-                .putInt("rot", spRot.getSelectedItemPosition())
-                .putInt("q", sbQ.getProgress() + 30)
-                .apply();
         Intent i = new Intent(this, StreamService.class);
-        i.putExtra("fps", FPS[spFps.getSelectedItemPosition()]);
-        i.putExtra("rot", ROT[spRot.getSelectedItemPosition()]);
-        i.putExtra("q", sbQ.getProgress() + 30);
         i.putExtra("port", 8080);
         androidx.core.content.ContextCompat.startForegroundService(this, i);
         h.postDelayed(this::refresh, 500);
@@ -271,17 +208,12 @@ public class MainActivity extends Activity {
         btn.setText(on ? "STOP STREAMING" : "START STREAMING");
         btn.setBackgroundColor(Color.parseColor(on ? "#b3261e" : "#1565c0"));
         btn.setTextColor(Color.WHITE);
-        spFps.setEnabled(!on);
-        spRot.setEnabled(!on);
-        sbQ.setEnabled(!on);
         tvStatus.setText(on
                 ? (StreamService.recForUi ? "REC  |  " : "") + "STREAMING   |   viewers: " + StreamService.rtcViewers()
                 + "   |   frames: " + StreamService.framesSent
                 : "Stopped");
         tvAddr.setText(addresses());
         tvAuto.setText(autoStartState());
-        String ts = Tailscale.address();
-        tvVpn.setText("Tailscale: " + (ts != null ? "connected  " + ts : "not connected"));
     }
 
     private String addresses() {
@@ -297,7 +229,7 @@ public class MainActivity extends Activity {
                 }
             }
         } catch (Exception ignored) {}
-        if (sb.length() == 0) sb.append("No network address found (check WiFi / mobile data / Tailscale)");
+        if (sb.length() == 0) sb.append("No network address found (check WiFi)");
         return sb.toString();
     }
 

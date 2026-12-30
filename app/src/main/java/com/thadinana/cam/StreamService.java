@@ -77,6 +77,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *      /rec/start /rec/stop
  *      /photo
  *      /torch/on /torch/off
+ *      /cfg?rot=0|90|180|270&fps=5..30&q=30..100
  *      /cfg?rq=0..3&sq=0..3&auto=0|1     rq: 0=4K 1=1080p 2=720p 3=480p   sq: 0=480p 1=540p 2=720p 3=1080p
  */
 public class StreamService extends LifecycleService {
@@ -94,7 +95,7 @@ public class StreamService extends LifecycleService {
     private static final long SEG_MS = 5L * 60L * 1000L;       // 5 minute recording segments
 
     // ---- settings
-    private volatile int fps = 15, quality = 60, userRot = 0, port = 8080;
+    private volatile int fps = 15, quality = 90, userRot = 0, port = 8080;
     private volatile int rqIdx = 0;          // requested record quality
     private volatile int rqActual = -1;      // quality really bound (-1 = none)
     private volatile int sqIdx = 2;          // stream quality chosen by user (max in auto mode)
@@ -137,18 +138,11 @@ public class StreamService extends LifecycleService {
         prefs = getSharedPreferences("cam", MODE_PRIVATE);
         Watchdog.installCrashHandler(this);
         prefs.edit().putBoolean("want", true).apply();
-        if (intent == null) {                       // restarted by Android after the process was killed
-            int[] F = {5, 10, 15, 24, 30}, R = {0, 90, 180, 270};
-            quality = prefs.getInt("q", 60);
-            fps = F[clamp(prefs.getInt("fps", 2), 0, 4)];
-            userRot = R[clamp(prefs.getInt("rot", 0), 0, 3)];
-        }
-        if (intent != null) {
-            quality = intent.getIntExtra("q", quality);
-            fps = Math.max(1, intent.getIntExtra("fps", fps));
-            userRot = intent.getIntExtra("rot", userRot);
-            port = intent.getIntExtra("port", port);
-        }
+        // camera settings live on this phone and are changed only from the dashboard
+        quality = clamp(prefs.getInt("v_q", 90), 30, 100);
+        fps = clamp(prefs.getInt("v_fps", 15), 5, 30);
+        userRot = prefs.getInt("v_rot", 0);
+        if (intent != null) port = intent.getIntExtra("port", port);
         if (running) return START_NOT_STICKY;
 
         rqIdx = clamp(prefs.getInt("d_rq", 0), 0, 3);
@@ -185,10 +179,12 @@ public class StreamService extends LifecycleService {
         engine.setReidTh(prefs.getInt("ai_reidth", 62));
         engine.setDet(prefs.getBoolean("d_det", false), clamp(prefs.getInt("d_dr", 5), 1, 15));
         startServer();
+        discovery = new Discovery(getApplicationContext(), port);
+        discovery.start();
         startCamera();
         lastFrameAt = android.os.SystemClock.elapsedRealtime();
         main.postDelayed(camCheck, 5000);
-        main.postDelayed(vpnCheck, 3000);
+        main.post(wifiCheck);
         if (prefs.getBoolean("recWant", false)) main.postDelayed(resumeRec, 5000);   // was recording before a crash
         return START_NOT_STICKY;                       // restarts are handled by Watchdog
     }
@@ -198,15 +194,22 @@ public class StreamService extends LifecycleService {
     private volatile long lastFrameAt = 0;
     private volatile int stalls = 0;
 
-    /** every 30 s: ask Tailscale to connect while its VPN is down (boot, no signal yet, app killed). */
-    private final Runnable vpnCheck = new Runnable() {
+    /** Every 10 s: this phone has no display, so switch Wi-Fi back on by itself if it is off (works up to Android 9). */
+    private final Runnable wifiCheck = new Runnable() {
         @Override
+        @SuppressWarnings("deprecation")
         public void run() {
             if (!running) return;
-            if (Tailscale.address() == null) Tailscale.connect(StreamService.this);
-            main.postDelayed(this, 30000);
+            try {
+                android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                if (!wm.isWifiEnabled()) wm.setWifiEnabled(true);
+            } catch (Exception e) {
+                lastErr = "wifi: " + e.getMessage();
+            }
+            main.postDelayed(this, 10000);
         }
     };
+    private Discovery discovery;
 
     private final Runnable resumeRec = () -> {
         if (running && prefs.getBoolean("recWant", false)) startRec();
@@ -312,7 +315,7 @@ public class StreamService extends LifecycleService {
             if (!infos.isEmpty()) info = infos.get(0);
         } catch (Exception ignored) {}
 
-        int rotC = rotConst(userRot);
+        int rotC = rotConst((360 - userRot) % 360);
         for (int pass = 0; pass < 2; pass++) {                 // pass 0: with photo capture, pass 1: without
             for (int i = rqIdx; i < RQ.length; i++) {
                 try {
@@ -327,6 +330,7 @@ public class StreamService extends LifecycleService {
                     ImageCapture ic = null;
                     if (pass == 0) {
                         ic = new ImageCapture.Builder()
+                                .setJpegQuality(quality)
                                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                                 .build();
                         ic.setTargetRotation(rotC);
@@ -612,6 +616,29 @@ public class StreamService extends LifecycleService {
         String dtp = param(query, "det"), drp = param(query, "dr");
         String note = "";
         try {
+            String ro = param(query, "rot"), fp = param(query, "fps"), qu = param(query, "q");
+            if (fp != null) { fps = clamp(Integer.parseInt(fp), 5, 30); prefs.edit().putInt("v_fps", fps).apply(); }
+            if (ro != null) {
+                int v = ((Integer.parseInt(ro) / 90) * 90 % 360 + 360) % 360;
+                if (activeRecording != null) {
+                    note = "Stop REC first to rotate the camera";
+                } else if (v != userRot) {
+                    userRot = v;
+                    prefs.edit().putInt("v_rot", v).apply();
+                    engine.stopTrack();               // the old box does not fit the turned picture
+                    bindAllSync();
+                }
+            }
+            if (qu != null) {
+                int v = clamp(Integer.parseInt(qu), 30, 100);
+                if (activeRecording != null) {
+                    note = "Stop REC first to change photo quality";
+                } else if (v != quality) {
+                    quality = v;
+                    prefs.edit().putInt("v_q", v).apply();
+                    bindAllSync();
+                }
+            }
             if (dtp != null) { boolean on = dtp.equals("1"); prefs.edit().putBoolean("d_det", on).apply(); engine.setDet(on, null); }
             if (drp != null) { int r = clamp(Integer.parseInt(drp), 1, 15); prefs.edit().putInt("d_dr", r).apply(); engine.setDet(null, r); }
             String dm = param(query, "dm"), tm = param(query, "tm"), po = param(query, "pose"), re = param(query, "reid"), rt = param(query, "reidth");
@@ -673,6 +700,9 @@ public class StreamService extends LifecycleService {
         sb.append(",\"recSec\":").append(activeRecording != null ? (now - recStartMs) / 1000 : 0);
         sb.append(",\"segments\":").append(segCount);
         sb.append(",\"photos\":").append(photoCount);
+        sb.append(",\"rot\":").append(userRot);
+        sb.append(",\"fps\":").append(fps);
+        sb.append(",\"q\":").append(quality);
         sb.append(",\"rq\":").append(rqIdx);
         sb.append(",\"rqActual\":").append(rqActual);
         sb.append(",\"rqName\":\"").append(rqActual >= 0 ? RQ_NAME[rqActual] : "none").append("\"");
@@ -856,7 +886,8 @@ public class StreamService extends LifecycleService {
     public void onDestroy() {
         running = false;
         main.removeCallbacks(camCheck);
-        main.removeCallbacks(vpnCheck);
+        main.removeCallbacks(wifiCheck);
+        if (discovery != null) discovery.stop();
         main.removeCallbacks(resumeRec);
         if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         recWanted = false;
